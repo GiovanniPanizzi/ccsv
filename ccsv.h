@@ -1,3 +1,6 @@
+#ifdef CCSV_H
+#define CCSV_H
+
 /* A simple, small parser for csv */
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +174,12 @@ struct CSVView {
 	bool valid;
 };
 
+void destroy_csv_view(struct CSVView *csv_view) {
+	if(!view) return;
+	free(csv_view->buffer);
+	free(csv_view->cells);
+}
+
 struct CSVView get_readonly(char *path) {
 	struct CSVView csv_view;
 	csv_view.valid = false;
@@ -240,3 +249,4 @@ struct CSVView get_readonly(char *path) {
 
 	return csv_view;
 }
+#endif
