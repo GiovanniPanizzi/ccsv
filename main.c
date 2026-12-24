@@ -1,0 +1,237 @@
+/* A simple, small parser for csv */
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#define SEPARATOR ','
+
+/* This struct represents a csv file 
+ * contained in a single buffer string, with all
+ * the parameters usefull for future allocations */
+struct FileInfo {
+	char *buffer;
+	unsigned int buffer_length;
+	bool is_valid;
+	unsigned int cells_count;
+	unsigned int valid_bytes_count;
+	unsigned int rows;
+	unsigned int cols;
+};
+
+/* This function gets a struct FileInfo 
+ * described above, and it finds out if 
+ * the csv file is correct, counts the number
+ * of columns, rows, cells and bytes which 
+ * are going to be in the final string */
+void parse_csv(struct FileInfo *file_info) {
+	enum STATE {
+		BASE,
+		QTMRKS
+	};
+	enum STATE curr_state = BASE;
+	unsigned int row_length = 0;
+	for(int i = 0; i < file_info->buffer_length; i++) {
+		switch(curr_state) {
+			case BASE: 
+				if(file_info->buffer[i] == '"') {
+					if(row_length > 0 && file_info->buffer[i - 1] != SEPARATOR) {
+						printf("\" are not immediatly after the separator.\n");
+						file_info->is_valid = false;
+						return;
+					} else {
+						curr_state = QTMRKS;
+						break;
+					}
+				}
+				if(file_info->buffer[i] == SEPARATOR) {
+					row_length++;
+					file_info->cells_count++;
+					file_info->valid_bytes_count++;
+					break;
+				}
+				if(file_info->buffer[i] == '\r') {
+					break;
+				}
+				if(file_info->buffer[i] == '\n') {
+					row_length++;
+					file_info->cells_count++;
+					file_info->valid_bytes_count++;
+					if(file_info->cols == 0) file_info->cols = row_length;
+					else if(file_info->cols != row_length) {
+						file_info->is_valid = false;
+						printf("There is not the same amount of cells per row: %d vs %d\n", (int)file_info->cols, (int)row_length);
+						return;
+					}
+					file_info->rows++;
+					row_length = 0;
+				}
+				if(file_info->buffer[i] == '\0') {
+					if(i != (file_info->buffer_length - 1)) {
+						file_info->is_valid = false;
+						printf("NULL terminator before end of the file.\n");
+						return;
+					}
+					if(file_info->buffer[i] != '\n') {
+						row_length++;
+						file_info->cells_count++;
+						if(file_info->cols == 0) file_info->cols = row_length;
+						else if(file_info->cols != row_length) {
+							file_info->is_valid = false;
+							printf("There is not the same amount of cells per row.\n");
+							return;
+						}
+						file_info->rows++;
+					}
+					return;
+				}
+				file_info->valid_bytes_count++;
+				break;
+			case QTMRKS:
+				if(file_info->buffer[i] == '"') {
+					if(file_info->buffer[i + 1] == '"') {
+						file_info->valid_bytes_count++;
+						i++;
+						break;
+					}
+					if(file_info->buffer[i + 1] == SEPARATOR || file_info->buffer[i + 1] == '\n' || file_info->buffer[i + 1] == '\0') {
+						curr_state = BASE;
+						break;
+					}
+					if(file_info->buffer[i + 1] == '\r' && file_info->buffer[i + 2] == '\n') {
+						curr_state = BASE;
+						break;
+					}
+					printf("String which started with \" doesn't end with \".\n");
+					file_info->is_valid = false;
+					return;
+				}
+				if(file_info->buffer[i] == '\0') {
+					file_info->is_valid = false;
+					printf("There is a NULL terminator inside QTMRKS.\n");
+				}
+				file_info->valid_bytes_count++;
+				break;
+		}
+	}
+}
+
+/* This file gets a buffer of a csv file, and populates 
+ * a readonly buffer which correctly represents the cells of the 
+ * original file. It also maps all the starts of the cells
+ * in **ptrs */
+void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
+	enum STATE {
+		BASE,
+		QTMRKS
+	};
+	enum STATE curr_state = BASE;
+	
+	int j = 0;
+	int k = 0;
+	ptrs[k++] = &rbuffer[0];
+	for(int i = 0; buffer[i] != '\0'; i++) {
+		switch(curr_state) {
+			case BASE:
+				if(buffer[i] == SEPARATOR || buffer[i] == '\n') {
+					rbuffer[j] = '\0';
+					if(buffer[j + 1] != '\0')
+						ptrs[k++] = &(rbuffer[++j]);
+					break;
+				}
+				if(buffer[i] == '"') {
+					curr_state = QTMRKS;
+					break;
+				}
+				if(buffer[i] == '\r') break;
+				
+				rbuffer[j++] = buffer[i];
+				break;
+			case QTMRKS:
+				if(buffer[i] == '"') {
+					if(buffer[i + 1] == '"') {
+						rbuffer[j++] = '"';
+						i++;
+						break;
+					} else {
+						curr_state = BASE;
+						break;
+					}
+				}
+				rbuffer[j++] = buffer[i];
+				break;
+		}	
+	}
+}
+
+int main(int argc, char **argv) {
+	if(argc <= 1) {
+		printf("You should pass the path of the file.\n");
+		return 1;
+	}
+	if(argc > 2) {
+		printf("Too many parameters.\n");
+		return 1;
+	}
+	
+	// read the file
+	FILE *file = fopen(argv[1], "rb");
+	if(file == NULL) {
+		perror("Error opening file.\n");
+		return 1;
+	}
+	
+	/* copy the whole file into a
+	 * single string */
+	fseek(file, 0, SEEK_END);	
+	long length = ftell(file);
+	if(length <= 0) {
+		fclose(file);
+		printf("File is empty.\n");
+		return 0;
+	}
+	rewind(file);
+	
+	char *buffer = malloc(length + 1);
+	if(buffer == NULL) {
+		fclose(file);
+		printf("Error allocating.\n");
+		free(buffer);
+		return 1;
+	}
+	if(fread(buffer, 1, length, file) != (size_t)length) {
+		fclose(file);
+		printf("Error reading file.\n");
+		free(buffer);
+		return 1;
+	}
+	buffer[length] = '\0';
+	fclose(file);
+	
+	/* Parse the buffer to count 
+	 * everything needed to then
+	 * make a single allocation */
+	struct FileInfo file_info;
+	file_info.buffer = buffer;
+	file_info.buffer_length = length;
+	file_info.is_valid = true;
+	file_info.cells_count = file_info.valid_bytes_count = file_info.rows = file_info.cols = 0;
+	
+	parse_csv(&file_info);	
+	if(!file_info.is_valid) {
+		printf("File is not valid.\n");
+		free(buffer);
+		return 0;
+	}
+	
+	/* Create a new buffer containing a string with every cell 
+	 * separated by '\0' and a char** which maps every cell */
+	char *new_buffer = malloc(file_info.valid_bytes_count);
+	char **cells = malloc(sizeof(char*) * file_info.cells_count);
+	fill_readonly_buffer(new_buffer, buffer, cells);
+	for(int i = 0; i < file_info.cells_count; i++) {
+		printf("%s\n", cells[i]);
+	}
+	free(buffer);
+	free(new_buffer);
+	return 0;
+}
