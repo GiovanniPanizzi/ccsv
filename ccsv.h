@@ -1,7 +1,6 @@
 /* A simple, small parser for csv */
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 
 #define SEPARATOR ','
 
@@ -23,7 +22,7 @@ struct FileInfo {
  * the csv file is correct, counts the number
  * of columns, rows, cells and bytes which 
  * are going to be in the final string */
-void parse_csv(struct FileInfo *file_info) {
+static void parse_csv(struct FileInfo *file_info) {
 	enum STATE {
 		BASE,
 		QTMRKS
@@ -119,15 +118,14 @@ void parse_csv(struct FileInfo *file_info) {
  * a readonly buffer which correctly represents the cells of the 
  * original file. It also maps all the starts of the cells
  * in **ptrs */
-void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
+static void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
 	enum STATE {
 		BASE,
 		QTMRKS
 	};
 	enum STATE curr_state = BASE;
 	
-	int j = 0;
-	int k = 0;
+	int j, k = 0;
 	ptrs[k++] = &rbuffer[0];
 	for(int i = 0; buffer[i] != '\0'; i++) {
 		switch(curr_state) {
@@ -163,21 +161,23 @@ void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
 	}
 }
 
-int main(int argc, char **argv) {
-	if(argc <= 1) {
-		printf("You should pass the path of the file.\n");
-		return 1;
-	}
-	if(argc > 2) {
-		printf("Too many parameters.\n");
-		return 1;
-	}
-	
-	// read the file
-	FILE *file = fopen(argv[1], "rb");
+struct CSVView {
+	char *buffer;
+	size_t buffer_length;
+	char **cells;
+	size_t num_cells;
+	size_t cols;
+	size_t rows;
+	bool valid;
+};
+
+struct CSVView get_readonly(char *path) {
+	struct CSVView csv_view;
+	csv_view.valid = false;
+	FILE *file = fopen(path, "rb");
 	if(file == NULL) {
 		perror("Error opening file.\n");
-		return 1;
+		return csv_view;
 	}
 	
 	/* copy the whole file into a
@@ -187,7 +187,7 @@ int main(int argc, char **argv) {
 	if(length <= 0) {
 		fclose(file);
 		printf("File is empty.\n");
-		return 0;
+		return csv_view;
 	}
 	rewind(file);
 	
@@ -196,13 +196,13 @@ int main(int argc, char **argv) {
 		fclose(file);
 		printf("Error allocating.\n");
 		free(buffer);
-		return 1;
+		return csv_view;
 	}
 	if(fread(buffer, 1, length, file) != (size_t)length) {
 		fclose(file);
 		printf("Error reading file.\n");
 		free(buffer);
-		return 1;
+		return csv_view;
 	}
 	buffer[length] = '\0';
 	fclose(file);
@@ -220,7 +220,7 @@ int main(int argc, char **argv) {
 	if(!file_info.is_valid) {
 		printf("File is not valid.\n");
 		free(buffer);
-		return 0;
+		return csv_view;
 	}
 	
 	/* Create a new buffer containing a string with every cell 
@@ -228,10 +228,15 @@ int main(int argc, char **argv) {
 	char *new_buffer = malloc(file_info.valid_bytes_count);
 	char **cells = malloc(sizeof(char*) * file_info.cells_count);
 	fill_readonly_buffer(new_buffer, buffer, cells);
-	for(int i = 0; i < file_info.cells_count; i++) {
-		printf("%s\n", cells[i]);
-	}
-	free(buffer);
-	free(new_buffer);
-	return 0;
+	free(buffer);	
+	// populate csv_view
+	csv_view.buffer = new_buffer;
+	csv_view.cells = cells;
+	csv_view.buffer_length = file_info.buffer_length;
+	csv_view.num_cells = file_info.cells_count;
+	csv_view.cols = file_info.cols;
+	csv_view.rows = file_info.rows;
+	csv_view.valid = true;
+
+	return csv_view;
 }
