@@ -1,4 +1,4 @@
-#ifdef CCSV_H
+#ifndef CCSV_H
 #define CCSV_H
 
 /* A simple, small parser for csv */
@@ -175,12 +175,12 @@ struct CSVView {
 };
 
 void destroy_csv_view(struct CSVView *csv_view) {
-	if(!view) return;
+	if(!csv_view) return;
 	free(csv_view->buffer);
 	free(csv_view->cells);
 }
 
-struct CSVView get_readonly(char *path) {
+struct CSVView get_csv_view(char *path) {
 	struct CSVView csv_view;
 	csv_view.valid = false;
 	FILE *file = fopen(path, "rb");
