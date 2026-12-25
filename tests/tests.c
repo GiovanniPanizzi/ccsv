@@ -3,7 +3,7 @@
 
 int main(void) {
 	struct CSVView csv_view = get_csv_view("test1.csv");
-	for(int i = 0; i < csv_view.num_cells; i++) {
+	for(unsigned int i = 0; i < csv_view.num_cells; i++) {
 		printf("%s\n", csv_view.cells[i]);
 	}
 	destroy_csv_view(&csv_view);

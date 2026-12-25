@@ -32,13 +32,13 @@ static void parse_csv(struct FileInfo *file_info) {
 	};
 	enum STATE curr_state = BASE;
 	unsigned int row_length = 0;
-	for(int i = 0; i < file_info->buffer_length; i++) {
+	for(unsigned int i = 0; i < file_info->buffer_length; i++) {
 		switch(curr_state) {
 			case BASE: 
 				if(file_info->buffer[i] == '"') {
 					if(row_length > 0 && file_info->buffer[i - 1] != SEPARATOR) {
 						printf("\" are not immediatly after the separator.\n");
-						file_info->is_valid = false;
+						file_info->is_valid = 0;
 						return;
 					} else {
 						curr_state = QTMRKS;
@@ -60,7 +60,7 @@ static void parse_csv(struct FileInfo *file_info) {
 					file_info->valid_bytes_count++;
 					if(file_info->cols == 0) file_info->cols = row_length;
 					else if(file_info->cols != row_length) {
-						file_info->is_valid = false;
+						file_info->is_valid = 0;
 						printf("There is not the same amount of cells per row: %d vs %d\n", (int)file_info->cols, (int)row_length);
 						return;
 					}
@@ -69,16 +69,16 @@ static void parse_csv(struct FileInfo *file_info) {
 				}
 				if(file_info->buffer[i] == '\0') {
 					if(i != (file_info->buffer_length - 1)) {
-						file_info->is_valid = false;
+						file_info->is_valid = 0;
 						printf("NULL terminator before end of the file.\n");
 						return;
 					}
-					if(file_info->buffer[i] != '\n') {
+					if(file_info->buffer[i - 1] != '\n') {
 						row_length++;
 						file_info->cells_count++;
 						if(file_info->cols == 0) file_info->cols = row_length;
 						else if(file_info->cols != row_length) {
-							file_info->is_valid = false;
+							file_info->is_valid = 0;
 							printf("There is not the same amount of cells per row.\n");
 							return;
 						}
@@ -104,12 +104,13 @@ static void parse_csv(struct FileInfo *file_info) {
 						break;
 					}
 					printf("String which started with \" doesn't end with \".\n");
-					file_info->is_valid = false;
+					file_info->is_valid = 0;
 					return;
 				}
 				if(file_info->buffer[i] == '\0') {
-					file_info->is_valid = false;
+					file_info->is_valid = 0;
 					printf("There is a NULL terminator inside QTMRKS.\n");
+					return;
 				}
 				file_info->valid_bytes_count++;
 				break;
@@ -128,14 +129,14 @@ static void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
 	};
 	enum STATE curr_state = BASE;
 	
-	int j, k = 0;
+	unsigned int j =0, k = 0;
 	ptrs[k++] = &rbuffer[0];
-	for(int i = 0; buffer[i] != '\0'; i++) {
+	for(unsigned int i = 0; buffer[i] != '\0'; i++) {
 		switch(curr_state) {
 			case BASE:
 				if(buffer[i] == SEPARATOR || buffer[i] == '\n') {
 					rbuffer[j] = '\0';
-					if(buffer[j + 1] != '\0')
+					if(buffer[i + 1] != '\0')
 						ptrs[k++] = &(rbuffer[++j]);
 					break;
 				}
@@ -182,7 +183,7 @@ void destroy_csv_view(struct CSVView *csv_view) {
 
 struct CSVView get_csv_view(char *path) {
 	struct CSVView csv_view;
-	csv_view.valid = false;
+	csv_view.valid = 0;
 	FILE *file = fopen(path, "rb");
 	if(file == NULL) {
 		perror("Error opening file.\n");
@@ -222,7 +223,7 @@ struct CSVView get_csv_view(char *path) {
 	struct FileInfo file_info;
 	file_info.buffer = buffer;
 	file_info.buffer_length = length;
-	file_info.is_valid = true;
+	file_info.is_valid = 1;
 	file_info.cells_count = file_info.valid_bytes_count = file_info.rows = file_info.cols = 0;
 	
 	parse_csv(&file_info);	
@@ -245,7 +246,7 @@ struct CSVView get_csv_view(char *path) {
 	csv_view.num_cells = file_info.cells_count;
 	csv_view.cols = file_info.cols;
 	csv_view.rows = file_info.rows;
-	csv_view.valid = true;
+	csv_view.valid = 1;
 
 	return csv_view;
 }
