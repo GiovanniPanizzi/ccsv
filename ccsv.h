@@ -13,33 +13,53 @@
 struct FileInfo {
 	char *buffer;
 	unsigned int buffer_length;
-	bool is_valid;
 	unsigned int cells_count;
 	unsigned int valid_bytes_count;
 	unsigned int rows;
 	unsigned int cols;
 };
 
+enum CSVErrorCode {
+	CSV_OK,
+	CSV_ERR_IO,
+	CSV_ERR_ALLOC,
+	CSV_ERR_UNEXPECTED_QUOTE,
+	CSV_ERR_UNCLOSED_QUOTE,
+	CSV_ERR_NUL_BYTE,
+	CSV_ERR_COL_MISMATCH
+};
+
+struct CSVError {
+	enum CSVErrorCode err_code;
+	size_t line;
+	size_t col;
+};
+
 /* This function gets a struct FileInfo 
  * described above, and it finds out if 
  * the csv file is correct, counts the number
  * of columns, rows, cells and bytes which 
- * are going to be in the final string */
-static void parse_csv(struct FileInfo *file_info) {
+ * are going to be in the final string. The function
+ * returns the error status via CSVError. */
+static struct CSVError parse_csv(struct FileInfo *file_info) {
 	enum STATE {
 		BASE,
 		QTMRKS
 	};
 	enum STATE curr_state = BASE;
 	unsigned int row_length = 0;
+	long curr_line = 0;
+	size_t curr_col = 0;
 	for(unsigned int i = 0; i < file_info->buffer_length; i++) {
 		switch(curr_state) {
 			case BASE: 
 				if(file_info->buffer[i] == '"') {
 					if(row_length > 0 && file_info->buffer[i - 1] != SEPARATOR) {
-						printf("\" are not immediatly after the separator.\n");
-						file_info->is_valid = 0;
-						return;
+						return (struct CSVError){
+							.err_code = CSV_ERR_UNEXPECTED_QUOTE,
+							.line = curr_line,
+							.col = curr_col		
+						};
 					} else {
 						curr_state = QTMRKS;
 						break;
@@ -60,31 +80,42 @@ static void parse_csv(struct FileInfo *file_info) {
 					file_info->valid_bytes_count++;
 					if(file_info->cols == 0) file_info->cols = row_length;
 					else if(file_info->cols != row_length) {
-						file_info->is_valid = 0;
-						printf("There is not the same amount of cells per row: %d vs %d\n", (int)file_info->cols, (int)row_length);
-						return;
+						return (struct CSVError){
+							.err_code = CSV_ERR_COL_MISMATCH, 
+							.line = curr_line, 
+							.col = curr_col
+						};
 					}
 					file_info->rows++;
 					row_length = 0;
+					curr_line++;
+					curr_col = -1;
 				}
 				if(file_info->buffer[i] == '\0') {
 					if(i != (file_info->buffer_length - 1)) {
-						file_info->is_valid = 0;
-						printf("NULL terminator before end of the file.\n");
-						return;
+						return (struct CSVError){
+							.err_code = CSV_ERR_NUL_BYTE,
+							.line = curr_line,
+							.col = curr_col		
+						};
+	
 					}
 					if(file_info->buffer[i - 1] != '\n') {
 						row_length++;
 						file_info->cells_count++;
 						if(file_info->cols == 0) file_info->cols = row_length;
 						else if(file_info->cols != row_length) {
-							file_info->is_valid = 0;
-							printf("There is not the same amount of cells per row.\n");
-							return;
+							return (struct CSVError){
+								.err_code = CSV_ERR_COL_MISMATCH,
+								.line = curr_line,
+								.col = curr_col		
+							};
+
 						}
 						file_info->rows++;
+						curr_line++;
+						curr_col = -1;
 					}
-					return;
 				}
 				file_info->valid_bytes_count++;
 				break;
@@ -92,7 +123,7 @@ static void parse_csv(struct FileInfo *file_info) {
 				if(file_info->buffer[i] == '"') {
 					if(file_info->buffer[i + 1] == '"') {
 						file_info->valid_bytes_count++;
-						i++;
+						i++; curr_col++;
 						break;
 					}
 					if(file_info->buffer[i + 1] == SEPARATOR || file_info->buffer[i + 1] == '\n' || file_info->buffer[i + 1] == '\0') {
@@ -103,19 +134,34 @@ static void parse_csv(struct FileInfo *file_info) {
 						curr_state = BASE;
 						break;
 					}
-					printf("String which started with \" doesn't end with \".\n");
-					file_info->is_valid = 0;
-					return;
+					return (struct CSVError){
+						.err_code = CSV_ERR_UNCLOSED_QUOTE,
+						.line = curr_line,
+						.col = curr_col		
+					};
+
+				}
+				if(file_info->buffer[i] == '\n') {
+					curr_line++;
+					curr_col = -1;
+					break;
 				}
 				if(file_info->buffer[i] == '\0') {
-					file_info->is_valid = 0;
-					printf("There is a NULL terminator inside QTMRKS.\n");
-					return;
+					return (struct CSVError){
+						.err_code = CSV_ERR_NUL_BYTE,
+						.line = curr_line,
+						.col = curr_col	
+					};
+
 				}
 				file_info->valid_bytes_count++;
 				break;
 		}
+		curr_line++;
 	}
+	return (struct CSVError){
+		.err_code = CSV_OK
+	};
 }
 
 /* This file gets a buffer of a csv file, and populates 
@@ -172,7 +218,7 @@ struct CSVView {
 	size_t num_cells;
 	size_t cols;
 	size_t rows;
-	bool valid;
+	struct CSVError error;
 };
 
 void destroy_csv_view(struct CSVView *csv_view) {
@@ -182,12 +228,13 @@ void destroy_csv_view(struct CSVView *csv_view) {
 }
 
 struct CSVView get_csv_view(char *path) {
-	struct CSVView csv_view;
-	csv_view.valid = 0;
 	FILE *file = fopen(path, "rb");
 	if(file == NULL) {
-		perror("Error opening file.\n");
-		return csv_view;
+		return (struct CSVView){
+			.error = (struct CSVError){
+				.err_code = CSV_ERR_IO
+			}
+		};
 	}
 	
 	/* copy the whole file into a
@@ -196,23 +243,36 @@ struct CSVView get_csv_view(char *path) {
 	long length = ftell(file);
 	if(length <= 0) {
 		fclose(file);
-		printf("File is empty.\n");
-		return csv_view;
+		return (struct CSVView){
+			.error = (struct CSVError){ 
+				.err_code = CSV_OK
+			},
+			.buffer = nullptr
+		};
 	}
 	rewind(file);
 	
 	char *buffer = malloc(length + 1);
 	if(buffer == NULL) {
 		fclose(file);
-		printf("Error allocating.\n");
 		free(buffer);
-		return csv_view;
+		return (struct CSVView){
+			.error = (struct CSVError){
+				.err_code = CSV_ERR_ALLOC
+			}
+		};
+
 	}
 	if(fread(buffer, 1, length, file) != (size_t)length) {
 		fclose(file);
-		printf("Error reading file.\n");
 		free(buffer);
-		return csv_view;
+		return (struct CSVView){
+			.error = (struct CSVError){ 
+				.err_code = CSV_ERR_IO
+			},
+			.buffer = nullptr
+		};
+
 	}
 	buffer[length] = '\0';
 	fclose(file);
@@ -223,14 +283,14 @@ struct CSVView get_csv_view(char *path) {
 	struct FileInfo file_info;
 	file_info.buffer = buffer;
 	file_info.buffer_length = length;
-	file_info.is_valid = 1;
 	file_info.cells_count = file_info.valid_bytes_count = file_info.rows = file_info.cols = 0;
 	
-	parse_csv(&file_info);	
-	if(!file_info.is_valid) {
-		printf("File is not valid.\n");
+	struct CSVError csv_error = parse_csv(&file_info);	
+	if(csv_error.err_code != CSV_OK) {
 		free(buffer);
-		return csv_view;
+		return (struct CSVView){
+			.error = csv_error
+		};
 	}
 	
 	/* Create a new buffer containing a string with every cell 
@@ -240,14 +300,14 @@ struct CSVView get_csv_view(char *path) {
 	fill_readonly_buffer(new_buffer, buffer, cells);
 	free(buffer);	
 	// populate csv_view
+	struct CSVView csv_view;
 	csv_view.buffer = new_buffer;
 	csv_view.cells = cells;
 	csv_view.buffer_length = file_info.buffer_length;
 	csv_view.num_cells = file_info.cells_count;
 	csv_view.cols = file_info.cols;
 	csv_view.rows = file_info.rows;
-	csv_view.valid = 1;
-
+	csv_view.error = csv_error;
 	return csv_view;
 }
 #endif
