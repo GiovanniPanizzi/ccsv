@@ -19,14 +19,14 @@ struct FileInfo {
 	unsigned int cols;
 };
 
-enum CSVErrorCode {
-	CSV_OK,
-	CSV_ERR_IO,
-	CSV_ERR_ALLOC,
-	CSV_ERR_UNEXPECTED_QUOTE,
-	CSV_ERR_UNCLOSED_QUOTE,
-	CSV_ERR_NUL_BYTE,
-	CSV_ERR_COL_MISMATCH
+enum CCSVErrorCode {
+	CCSV_OK,
+	CCSV_ERR_IO,
+	CCSV_ERR_ALLOC,
+	CCSV_ERR_UNEXPECTED_QUOTE,
+	CCSV_ERR_UNCLOSED_QUOTE,
+	CCSV_ERR_NUL_BYTE,
+	CCSV_ERR_COL_MISMATCH
 };
 /* This struct represents an 
  * error with complete informations
@@ -34,8 +34,8 @@ enum CSVErrorCode {
  * (or CSV_OK if no error occurred,
  * also returning the eventual col and
  * line where the error is. */
-struct CSVError {
-	enum CSVErrorCode err_code;
+struct CCSVError {
+	enum CCSVErrorCode err_code;
 	size_t line;
 	size_t col;
 };
@@ -46,7 +46,7 @@ struct CSVError {
  * of columns, rows, cells and bytes which 
  * are going to be in the final string. The function
  * returns the error status via CSVError. */
-static struct CSVError parse_csv(struct FileInfo *file_info) {
+static struct CCSVError parse_csv(struct FileInfo *file_info) {
 	enum STATE {
 		BASE,
 		QTMRKS
@@ -60,8 +60,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 			case BASE: 
 				if(file_info->buffer[i] == '"') {
 					if(row_length > 0 && file_info->buffer[i - 1] != SEPARATOR) {
-						return (struct CSVError){
-							.err_code = CSV_ERR_UNEXPECTED_QUOTE,
+						return (struct CCSVError){
+							.err_code = CCSV_ERR_UNEXPECTED_QUOTE,
 							.line = curr_line,
 							.col = curr_col		
 						};
@@ -85,8 +85,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 					file_info->valid_bytes_count++;
 					if(file_info->cols == 0) file_info->cols = row_length;
 					else if(file_info->cols != row_length) {
-						return (struct CSVError){
-							.err_code = CSV_ERR_COL_MISMATCH, 
+						return (struct CCSVError){
+							.err_code = CCSV_ERR_COL_MISMATCH, 
 							.line = curr_line, 
 							.col = curr_col
 						};
@@ -98,8 +98,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 				}
 				if(file_info->buffer[i] == '\0') {
 					if(i != (file_info->buffer_length - 1)) {
-						return (struct CSVError){
-							.err_code = CSV_ERR_NUL_BYTE,
+						return (struct CCSVError){
+							.err_code = CCSV_ERR_NUL_BYTE,
 							.line = curr_line,
 							.col = curr_col		
 						};
@@ -110,8 +110,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 						file_info->cells_count++;
 						if(file_info->cols == 0) file_info->cols = row_length;
 						else if(file_info->cols != row_length) {
-							return (struct CSVError){
-								.err_code = CSV_ERR_COL_MISMATCH,
+							return (struct CCSVError){
+								.err_code = CCSV_ERR_COL_MISMATCH,
 								.line = curr_line,
 								.col = curr_col		
 							};
@@ -139,8 +139,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 						curr_state = BASE;
 						break;
 					}
-					return (struct CSVError){
-						.err_code = CSV_ERR_UNCLOSED_QUOTE,
+					return (struct CCSVError){
+						.err_code = CCSV_ERR_UNCLOSED_QUOTE,
 						.line = curr_line,
 						.col = curr_col		
 					};
@@ -152,8 +152,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 					break;
 				}
 				if(file_info->buffer[i] == '\0') {
-					return (struct CSVError){
-						.err_code = CSV_ERR_NUL_BYTE,
+					return (struct CCSVError){
+						.err_code = CCSV_ERR_NUL_BYTE,
 						.line = curr_line,
 						.col = curr_col	
 					};
@@ -164,8 +164,8 @@ static struct CSVError parse_csv(struct FileInfo *file_info) {
 		}
 		curr_line++;
 	}
-	return (struct CSVError){
-		.err_code = CSV_OK
+	return (struct CCSVError){
+		.err_code = CCSV_OK
 	};
 }
 
@@ -216,29 +216,28 @@ static void fill_readonly_buffer(char *rbuffer, char *buffer, char **ptrs) {
 	}
 }
 
-struct CSVView {
+struct CCSVView {
 	char *buffer;
 	size_t buffer_length;
 	char **cells;
 	size_t num_cells;
 	size_t cols;
 	size_t rows;
-	struct CSVError error;
 };
 
-void destroy_csv_view(struct CSVView *csv_view) {
+void ccsv_free_view(struct CCSVView *csv_view) {
 	if(!csv_view) return;
 	free(csv_view->buffer);
 	free(csv_view->cells);
+	csv_view->buffer = nullptr;
+	csv_view->cells = nullptr;
 }
 
-struct CSVView get_csv_view(char *path) {
+struct CCSVError ccsv_load_file(char *path, struct CCSVView *csv_view) {
 	FILE *file = fopen(path, "rb");
 	if(file == NULL) {
-		return (struct CSVView){
-			.error = (struct CSVError){
-				.err_code = CSV_ERR_IO
-			}
+		return (struct CCSVError){
+			.err_code = CCSV_ERR_IO
 		};
 	}
 	
@@ -248,11 +247,9 @@ struct CSVView get_csv_view(char *path) {
 	long length = ftell(file);
 	if(length <= 0) {
 		fclose(file);
-		return (struct CSVView){
-			.error = (struct CSVError){ 
-				.err_code = CSV_OK
-			},
-			.buffer = nullptr
+		csv_view->buffer = nullptr;
+		return (struct CCSVError){ 
+			.err_code = CCSV_OK
 		};
 	}
 	rewind(file);
@@ -261,21 +258,16 @@ struct CSVView get_csv_view(char *path) {
 	if(buffer == NULL) {
 		fclose(file);
 		free(buffer);
-		return (struct CSVView){
-			.error = (struct CSVError){
-				.err_code = CSV_ERR_ALLOC
-			}
+		return (struct CCSVError){
+			.err_code = CCSV_ERR_ALLOC
 		};
 
 	}
 	if(fread(buffer, 1, length, file) != (size_t)length) {
 		fclose(file);
 		free(buffer);
-		return (struct CSVView){
-			.error = (struct CSVError){ 
-				.err_code = CSV_ERR_IO
-			},
-			.buffer = nullptr
+		return (struct CCSVError){ 
+			.err_code = CCSV_ERR_IO
 		};
 
 	}
@@ -290,12 +282,10 @@ struct CSVView get_csv_view(char *path) {
 	file_info.buffer_length = length;
 	file_info.cells_count = file_info.valid_bytes_count = file_info.rows = file_info.cols = 0;
 	
-	struct CSVError csv_error = parse_csv(&file_info);	
-	if(csv_error.err_code != CSV_OK) {
+	struct CCSVError csv_error = parse_csv(&file_info);	
+	if(csv_error.err_code != CCSV_OK) {
 		free(buffer);
-		return (struct CSVView){
-			.error = csv_error
-		};
+		return csv_error;
 	}
 	
 	/* Create a new buffer containing a string with every cell 
@@ -305,14 +295,14 @@ struct CSVView get_csv_view(char *path) {
 	fill_readonly_buffer(new_buffer, buffer, cells);
 	free(buffer);	
 	// populate csv_view
-	struct CSVView csv_view;
-	csv_view.buffer = new_buffer;
-	csv_view.cells = cells;
-	csv_view.buffer_length = file_info.buffer_length;
-	csv_view.num_cells = file_info.cells_count;
-	csv_view.cols = file_info.cols;
-	csv_view.rows = file_info.rows;
-	csv_view.error = csv_error;
-	return csv_view;
+	csv_view->buffer = new_buffer;
+	csv_view->cells = cells;
+	csv_view->buffer_length = file_info.buffer_length;
+	csv_view->num_cells = file_info.cells_count;
+	csv_view->cols = file_info.cols;
+	csv_view->rows = file_info.rows;
+	return (struct CCSVError){ 
+		.err_code = CCSV_OK
+	};
 }
 #endif
