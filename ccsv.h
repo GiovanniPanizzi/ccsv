@@ -28,7 +28,12 @@ enum CSVErrorCode {
 	CSV_ERR_NUL_BYTE,
 	CSV_ERR_COL_MISMATCH
 };
-
+/* This struct represents an 
+ * error with complete informations
+ * containing why the error happened 
+ * (or CSV_OK if no error occurred,
+ * also returning the eventual col and
+ * line where the error is. */
 struct CSVError {
 	enum CSVErrorCode err_code;
 	size_t line;
